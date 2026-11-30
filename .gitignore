@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+
+# persistent vector store (git-ignored)
+chroma_db/
+
+rag_debug.log
+.env
