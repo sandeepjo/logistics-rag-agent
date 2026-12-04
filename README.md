@@ -11,7 +11,7 @@ with the ones the answer cites marked.
 
 ```bash
 # 1. Install Ollama (see below), then download the two models
-ollama pull llama3.2
+ollama pull llama3.1:8b
 ollama pull nomic-embed-text
 
 # 2. Get the code and install the Python packages
@@ -36,9 +36,9 @@ The app opens at <http://localhost:8501>. **`app.py` is the file you run**, thro
 |---|---|
 | **Python 3.10 or newer** | Check with `python --version`. Download from <https://www.python.org/downloads/> |
 | **Ollama** | macOS / Windows: installer from <https://ollama.com/download>. Linux: `curl -fsSL https://ollama.com/install.sh \| sh`. It must be running while you use the app (the desktop app starts it; otherwise run `ollama serve` in a spare terminal). |
-| **Chat model** | `ollama pull llama3.2`. Any Ollama model with tool-calling support works (for example `qwen2.5`). |
+| **Chat model** | `ollama pull llama3.1:8b`. Any Ollama model with tool-calling support works (for example `qwen2.5`). |
 | **Embedding model** | `ollama pull nomic-embed-text` |
-| **Disk and memory** | A few GB for the models. `llama3.2` (3B) runs on most laptops. |
+| **Disk and memory** | About 5 GB of disk for `llama3.1:8b` plus a small embedding model, and roughly 8 GB of RAM (or a GPU) to run it comfortably. |
 | **Internet** | Only to install packages and download the models. After that it runs offline. |
 
 ## Using the app
@@ -84,7 +84,7 @@ Environment variables, for example `CHAT_MODEL=qwen2.5 streamlit run app.py`
 
 | Name | Default | Meaning |
 |---|---|---|
-| `CHAT_MODEL` | `llama3.2` | Default chat model |
+| `CHAT_MODEL` | `llama3.1:8b` | Default chat model |
 | `EMBED_MODEL` | `nomic-embed-text` | Embedding model. Changing it creates a separate index |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama listens |
 | `TOP_K` | `4` | Chunks retrieved per search |
@@ -102,7 +102,7 @@ Each question is logged with the retrieved chunks and their distances in `rag_de
 | Sidebar asks for a missing model | Run the `ollama pull ...` command it shows, then reload |
 | `ModuleNotFoundError` | Activate your virtual environment, then `pip install -r requirements.txt` |
 | `SyntaxError` or odd type-hint errors | Python is older than 3.10. Install a newer one |
-| Answers ignore the documents, or tool errors appear | The chat model may not support tool calling well. Try `llama3.2` or `qwen2.5`, or a larger model |
+| Answers ignore the documents, or tool errors appear | The chat model may not support tool calling well. Try `qwen2.5` or a larger model |
 | New files don't show up in answers | Click **Re-index documents** |
 | Slow first answer | The model is loading into memory. Later answers are faster |
 | chromadb complains about SQLite (older Linux) | `pip install pysqlite3-binary`. The app uses it automatically |
@@ -116,6 +116,88 @@ are committed, so everyone indexes the same files. Other machines may install ne
 LangChain versions than yours. Once the app works for you, run `pip freeze > requirements.txt`
 and commit it so everyone gets the same versions.
 
+## Design
+
+**Architecture.** The Streamlit app hosts the agent. The agent calls Ollama's chat model and
+chooses among four tools; document search embeds the query and reads the Chroma store in
+`chroma_db/`, which `ingest.py` fills from `data/`.
+
+```mermaid
+flowchart TB
+    user([User in browser])
+
+    subgraph app["app.py - Streamlit app"]
+        ui["Chat UI and sidebar<br/>documents · upload · re-index<br/>tools-used note · source citations"]
+        agent["Agent<br/>AgentExecutor + AGENT_PROMPT<br/>decides which tool to call"]
+    end
+
+    subgraph tools["tools.py - agent tools"]
+        search["search_documents"]
+        eoq["eoq_calculator"]
+        ss["safety_stock_estimator"]
+        sku["lookup_sample_inventory<br/>mock SKU records"]
+    end
+
+    subgraph ollama["Ollama - runs locally"]
+        llm["Chat model<br/>llama3.1:8b"]
+        emb["Embedding model<br/>nomic-embed-text"]
+    end
+
+    subgraph ingest["ingest.py - on first run and Re-index"]
+        load["Load files<br/>txt md pdf csv xlsx"] --> split["Split into chunks<br/>700 chars, 100 overlap"] --> embed["Embed chunks"]
+    end
+
+    data[/"data/<br/>your documents"/]
+    chroma[("chroma_db/<br/>Chroma vector store")]
+
+    user -->|question| ui
+    ui --> agent
+    agent <-->|tool calling| llm
+    agent --> search
+    agent --> eoq
+    agent --> ss
+    agent --> sku
+    search -->|embed query| emb
+    search -->|top-k similar chunks| chroma
+    data --> load
+    embed -->|vectors| emb
+    embed --> chroma
+    agent -->|answer, tools used, sources| ui
+    ui -->|shows reply| user
+```
+
+**What happens when you ask a question.**
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant UI as app.py (UI)
+    participant A as Agent
+    participant L as Ollama chat model
+    participant S as search_documents
+    participant E as Ollama embeddings
+    participant C as chroma_db
+
+    U->>UI: Ask a question
+    UI->>A: run_agent(question, history)
+    A->>L: Prompt + tool list
+    L-->>A: Call search_documents(query)
+    A->>S: query
+    S->>E: Embed query
+    E-->>S: Query vector
+    S->>C: Top-k similarity search
+    C-->>S: Chunks with source and distance
+    S-->>A: Numbered chunks [1], [2] ...
+    Note over S,UI: Chunks are also saved in a collector for citations
+    A->>L: Tool result
+    L-->>A: Final answer citing [1]
+    A-->>UI: Answer + tools used
+    UI-->>U: Answer, Tools used note, Sources panel (cited vs retrieved)
+    Note over A,L: Calculations call eoq_calculator, safety_stock_estimator or lookup_sample_inventory, with no retrieval
+```
+
+The same diagrams are in `diagrams/` as editable Mermaid source (`.mmd`) and PNG images.
+
 ## Project layout
 
 ```
@@ -127,6 +209,7 @@ models.py          Ollama chat and embedding models, health check
 ingest.py          loaders, chunking, indexing (also a CLI)
 data/              documents to index (two samples included)
 chroma_db/         persistent vector store, created on first run (git-ignored)
+diagrams/          architecture and question-flow diagrams (Mermaid + PNG)
 requirements.txt
 .streamlit/        theme and upload size
 ```

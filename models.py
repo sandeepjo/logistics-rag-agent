@@ -2,7 +2,7 @@
 Local Ollama chat model and embeddings, plus a small health check.
 
 Environment variables (all optional):
-    CHAT_MODEL        chat model with tool-calling support   (default: llama3.2)
+    CHAT_MODEL        chat model with tool-calling support   (default: llama3.1:8b)
     EMBED_MODEL       embedding model                        (default: nomic-embed-text)
     OLLAMA_BASE_URL   where Ollama listens                   (default: http://localhost:11434)
 """
@@ -15,7 +15,7 @@ import re
 import urllib.request
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-CHAT_MODEL = os.getenv("CHAT_MODEL", "llama3.2")
+CHAT_MODEL = os.getenv("CHAT_MODEL", "llama3.1:8b")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
 
 # One Chroma collection per embedding model, so switching EMBED_MODEL can never mix
@@ -52,7 +52,7 @@ def ollama_status(base_url: str | None = None, timeout: float = 2.0) -> dict:
 
 
 def has_model(installed: list[str], wanted: str) -> bool:
-    """True if `wanted` ('llama3.2' or 'llama3.2:3b') is among the installed model names."""
+    """True if `wanted` ('llama3.1' or 'llama3.1:8b') is among the installed model names."""
     if ":" in wanted:
         return wanted in installed
     return any(name.split(":")[0] == wanted for name in installed)

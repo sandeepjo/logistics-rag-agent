@@ -388,5 +388,5 @@ if prompt:
         except Exception as exc:
             st.error(f"Something went wrong: {type(exc).__name__}: {exc}\n\n"
                      "If this mentions tools, pick a chat model that supports tool calling "
-                     "(for example llama3.2 or qwen2.5).")
+                     "(for example llama3.1:8b or qwen2.5).")
             st.session_state.messages.pop()  # drop the unanswered question
